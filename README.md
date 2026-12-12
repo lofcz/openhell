@@ -1,5 +1,6 @@
 # OpenHell
 
+> [!NOTE]
 > Unofficial project, unaffiliated with Supergiant Games. You must own [Hades II](https://www.supergiantgames.com/games/hades-ii/). No game assets are included. All rights remain with their owners.
 
 Run Hades II natively on Windows, Linux and macOS.
