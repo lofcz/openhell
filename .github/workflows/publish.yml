@@ -1,0 +1,105 @@
+name: Publish OpenHell
+run-name: Publish ${{ github.ref_name }}
+on:
+  push:
+    branches:
+      - incoming/*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'lofcz/openhell'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check the release signature, file list and checksums
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#incoming/}
+          [[ $version =~ ^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ && ${#version} -le 48 ]]
+          base=$(git rev-parse HEAD^)
+          test "$base" = "$(git ls-remote https://github.com/lofcz/openhell.git refs/heads/master | cut -f1)"
+          git diff --exit-code --no-renames HEAD^ HEAD -- . ':!payload'
+          test -d payload && test ! -L payload
+          cd payload
+          files=(OpenHell-Windows-x86_64.zip OpenHell-Linux-x86_64.tar.gz
+                 OpenHell-macOS-arm64.zip OpenHell-Decoder-Source.tar.gz OpenHell-Build-Receipt.json)
+          diff <(printf '%s\n' "${files[@]}" SHA256SUMS SHA256SUMS.sig | sort) \
+               <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+          for file in "${files[@]}" SHA256SUMS SHA256SUMS.sig; do
+            test -s "$file" && test -f "$file" && test ! -L "$file"
+          done
+          ssh-keygen -Y verify -I openhell -f ../.github/openhell.signers \
+            -n openhell-release -s SHA256SUMS.sig < SHA256SUMS
+          diff <(printf '%s\n' "${files[@]}" | sort) <(awk '{print $2}' SHA256SUMS | sort)
+          sha256sum --strict -c SHA256SUMS
+          jq -e --arg version "$version" '
+            .product == "OpenHell" and .schema == 1 and .version == $version and
+            (.prerelease | type == "boolean") and (.builds | length == 3)
+          ' OpenHell-Build-Receipt.json > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the verified release files on GitHub
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: payload/*
+          create-storage-record: false
+
+      - name: Publish the release against the public repository
+        working-directory: payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          BASE: ${{ steps.release.outputs.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt=OpenHell-Build-Receipt.json
+          notes="$RUNNER_TEMP/notes.md"
+          options=()
+          if jq -e '.prerelease' "$receipt" > /dev/null; then options+=(--prerelease); fi
+          {
+            echo 'Requires your own installed copy of Hades II. Read `README.txt` in your platform archive before starting.'
+            echo
+            echo '| Target | C++ compiler | CI tests passed |'
+            echo '| --- | --- | ---: |'
+            jq -r '.builds[] | "| \(.target) | \(.cxx.name) \(.cxx.version) | \(.passed_tests | length) |"' "$receipt"
+            echo
+            echo 'The build receipt lists the engine revision, toolchains and test names. `SHA256SUMS` covers the receipt and downloads.'
+            echo
+            echo 'To verify a download with the GitHub CLI, substitute its filename below.'
+            echo
+            echo '```sh'
+            echo 'gh attestation verify OpenHell-Linux-x86_64.tar.gz --repo lofcz/openhell'
+            echo '```'
+            echo
+            echo 'For offline verification, download the [signing identity](https://raw.githubusercontent.com/lofcz/openhell/'"$BASE"'/.github/openhell.signers), `SHA256SUMS` and `SHA256SUMS.sig`.'
+            echo
+            echo '```sh'
+            echo 'ssh-keygen -Y verify -f openhell.signers -I openhell -n openhell-release -s SHA256SUMS.sig < SHA256SUMS'
+            echo 'sha256sum --ignore-missing --check SHA256SUMS'
+            echo '```'
+            echo
+            echo 'The decoder archive supplies the corresponding FFmpeg source for the video libraries in the Linux and macOS packages.'
+          } > "$notes"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$BASE" \
+            --title "OpenHell $VERSION" --notes-file "$notes" "${options[@]}" \
+            OpenHell-* SHA256SUMS SHA256SUMS.sig
