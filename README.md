@@ -3,9 +3,9 @@
 > [!NOTE]
 > Unofficial project, unaffiliated with Supergiant Games. You must own [Hades II](https://www.supergiantgames.com/games/hades-ii/). No game assets are included. All rights remain with their owners.
 
-Run Hades II natively on Windows, Linux and macOS.
+OpenHell is a free reimplementation of the Hades II engine that adds native Linux support alongside Windows and macOS.
 
-[Browse releases](https://github.com/lofcz/openhell/releases) · [Report a problem](https://github.com/lofcz/openhell/issues)
+OpenHell is not a “mod” to Hades II. It is an entirely different game engine that does not use the original executable file in any way.
 
 ## Choose a download
 
